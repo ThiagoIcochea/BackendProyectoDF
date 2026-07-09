@@ -2,6 +2,7 @@ const express = require("express");
 const router = express.Router();
 
 const Payment = require("../models/Payment");
+const Delivery = require("../models/Delivery");
 const Log = require("../models/Log");
 const verifyToken = require("../middlewares/verifyToken");
 const isAdmin = require("../middlewares/isAdmin");
@@ -14,6 +15,31 @@ router.post("/", verifyToken, async (req, res) => {
         const { saveCard, paymentmethod, ...paymentBody } = req.body;
         const payment = new Payment(paymentBody);
         await payment.save();
+
+        // ANÁLISIS CRÍTICO DEL DISEÑO ANTERIOR:
+        // Los pagos exitosos se guardaban pero no generaban su respectiva orden logística en Delivery de forma reactiva.
+        // Esto causaba que el panel de administración de despachos quedara a ciegas.
+        // 
+        // CÓMO: Instanciamos y guardamos un nuevo documento 'Delivery' asociado al pago.
+        // POR QUÉ: Asegura la integridad lógica y la aparición inmediata de la orden en el dashboard logístico.
+        // Si es de tipo 'shipping', asignamos valores por defecto a los campos obligatorios para no violar 
+        // las restricciones del esquema en base de datos.
+        const reactiveDelivery = new Delivery({
+            paymentId: payment._id,
+            deliveryType: payment.deliveryType || "shipping",
+            status: "pending",
+            destinationAddress: payment.deliveryType === "shipping" 
+                ? (payment.direccion_entrega || "Pendiente de registro") 
+                : undefined,
+            reference: payment.deliveryType === "shipping" 
+                ? (payment.referencia || "Pendiente de registro") 
+                : undefined,
+            agency: payment.deliveryType === "shipping" 
+                ? "Pendiente de registro" 
+                : undefined
+        });
+
+        await reactiveDelivery.save();
 
         if (saveCard && paymentmethod && req.user?.id) {
             const user = await User.findById(req.user.id);
